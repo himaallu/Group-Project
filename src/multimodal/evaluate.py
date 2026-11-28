@@ -1,0 +1,252 @@
+"""Evaluate the combined text + image system on posts and post-level twins (H11).
+
+What it does
+    Runs in stages, so each heavy model loads once and is freed before the next
+    (a 16 GB Colab T4 cannot hold them all), and every stage is cached on disk:
+
+        ocr      Qwen2.5-VL-7B (4-bit) reads text in every photo      -> features/multimodal/ocr_qwen25vl7b.jsonl
+        ai       CLIP probe P(AI-made) for every photo                -> features/multimodal/ai_scores.jsonl
+        verdict  check_post on every post and twin (text pipeline,
+                 photo context, rules), with the cached image text
+                 and AI scores                                        -> results/H11/preds.jsonl
+        metrics  numbers below                                         -> results/H11/metrics.json, metrics.csv
+
+    Metrics (all rates are fractions; 95% bootstrap CIs, 1,000 resamples, seed 42):
+        originals   4-class accuracy and macro-F1 of the final label; true-vs-not-true
+                    accuracy; recall per gold label; photo-context coverage
+                    (share not "unchecked") and accuracy where checked
+        _IS twins   share labelled "misleading" (target 1) and share no longer "true"
+        _V twins    post-level leakage: share whose final label differs from the
+                    original's (target 0, since the AI score never enters the rules)
+        _C twins    share labelled "unverified" (target 1)
+        _B twins    share labelled "false" (target 1)
+        AI label    warning rate on originals vs _V twins; M4FC ai-generated recall
+        image text  share of photos with usable text (>= 4 words)
+
+Inputs
+    data/copies/multimodal/test.jsonl (make_post_twins.py), M4FC posts (posts.py),
+    photo folders (env TWINCHECK_VERITE_IMAGES, TWINCHECK_M4FC_IMAGES; VAE twins via
+    the twin file's image_path).
+
+Outputs
+    results/H11/preds.jsonl, results/H11/metrics.json, results/H11/metrics.csv
+
+How to run
+    python -m src.multimodal.evaluate --stage ocr --limit 10     # test on 10 posts first
+    python -m src.multimodal.evaluate --stage ai
+    python -m src.multimodal.evaluate --stage verdict
+    python -m src.multimodal.evaluate --stage metrics
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from src.eval.loaders import load_jsonl
+from src.multimodal.decide import FINAL_LABELS
+from src.multimodal.posts import m4fc_posts
+
+TWINS_FILE = Path("data/copies/multimodal/test.jsonl")
+AI_CACHE = Path("features/multimodal/ai_scores.jsonl")
+OUT_DIR = Path("results/H11")
+SEED, RESAMPLES = 42, 1000
+
+
+def all_posts(limit: int | None = None) -> list[dict]:
+    """VERITE originals + twins, then M4FC originals (M4FC has no twins)."""
+    rows = load_jsonl(TWINS_FILE)
+    m4fc = [{**p, "base_id": p["id"], "twin_type": None, "expected": p["gold"],
+             "photo": {"file": p["image_file"], "twin": False}} for p in m4fc_posts()]
+    rows = rows + m4fc
+    return rows[:limit] if limit else rows
+
+
+def unique_paths(posts: list[dict]) -> list[str]:
+    """Every photo path, once, in a fixed order."""
+    return sorted({p["image_path"] for p in posts if p.get("image_path")})
+
+
+# ---------------------------------------------------------------- stages
+
+def stage_ocr(posts: list[dict]) -> None:
+    from src.multimodal.read_image import read_texts, unload
+    found = read_texts(unique_paths(posts))
+    print(f"image text cached for {len(found)} photos")
+    unload()
+
+
+def load_ai_cache() -> dict[str, float]:
+    if not AI_CACHE.exists():
+        return {}
+    return {r["path"]: r["p_ai_made"] for r in load_jsonl(AI_CACHE)}
+
+
+def stage_ai(posts: list[dict], batch: int = 64) -> None:
+    from src.multimodal.ai_label import ai_scores
+    cache = load_ai_cache()
+    todo = [p for p in unique_paths(posts) if p not in cache and Path(p).exists()]
+    AI_CACHE.parent.mkdir(parents=True, exist_ok=True)
+    with AI_CACHE.open("a", encoding="utf-8") as f:
+        for start in range(0, len(todo), batch):
+            chunk = todo[start:start + batch]
+            for path, p in zip(chunk, ai_scores(chunk)):
+                f.write(json.dumps({"path": path, "p_ai_made": round(float(p), 4)}) + "\n")
+    print(f"AI scores cached for {len(load_ai_cache())} photos")
+
+
+def stage_verdict(posts: list[dict], out: Path) -> None:
+    from src.multimodal.check_post import check_post
+    from src.multimodal.photo_context import cached_embedding
+    from src.multimodal.read_image import image_key, load_cache
+
+    ocr, ai = load_cache(), load_ai_cache()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    done = {r["id"] for r in load_jsonl(out)} if out.exists() else set()
+    with out.open("a", encoding="utf-8") as f:
+        for p in posts:
+            if p["id"] in done:
+                continue
+            is_verite = p["source"] == "verite"
+            emb = cached_embedding(p["photo"]["file"], p["photo"]["twin"]) if is_verite else None
+            result = check_post(
+                p["text"], image_path=None,
+                # VERITE: saved web evidence; M4FC: none saved, so search the offline index.
+                evidence=p["evidence"] if is_verite else None,
+                lang=p["language"],
+                image_text=ocr.get(image_key(p["image_path"]), ""),
+                photo_embedding=emb,
+                context_snippets=None if emb is not None else [],
+                p_ai_made=ai.get(p["image_path"]),
+                extract=False, with_explanation=False)
+            row = {"id": p["id"], "base_id": p["base_id"], "twin_type": p["twin_type"],
+                   "source": p["source"], "gold": p["gold"], "orig_label": p["orig_label"],
+                   "expected": p["expected"], "pred": result["final"]["label"],
+                   "confidence": result["final"]["confidence"],
+                   "claim_label": result["final"]["claim_label"],
+                   "context_status": result["final"]["context_status"],
+                   "image_text_used": bool(result["image_text"]),
+                   "p_ai_made": result["ai"]["p_ai_made"], "ai_warning": result["ai"]["warning"]}
+            f.write(json.dumps(row, ensure_ascii=False) + "\n")
+            f.flush()
+    print(f"predictions -> {out}")
+
+
+# ---------------------------------------------------------------- metrics
+
+def share(mask) -> float | None:
+    mask = np.asarray(mask, dtype=bool)
+    return float(mask.mean()) if len(mask) else None
+
+
+def bootstrap_ci(mask) -> tuple[float | None, float | None]:
+    """95% bootstrap interval of a share."""
+    mask = np.asarray(mask, dtype=float)
+    if len(mask) == 0:
+        return None, None
+    rng = np.random.default_rng(SEED)
+    means = rng.choice(mask, size=(RESAMPLES, len(mask)), replace=True).mean(axis=1)
+    return float(np.percentile(means, 2.5)), float(np.percentile(means, 97.5))
+
+
+def final_macro_f1(gold, pred) -> float:
+    """Macro-F1 over the four final labels that occur in gold or pred."""
+    from sklearn.metrics import f1_score
+    labels = [lab for lab in FINAL_LABELS if lab in set(gold) | set(pred)]
+    return float(f1_score(list(gold), list(pred), labels=labels, average="macro", zero_division=0))
+
+
+def rate(name: str, mask, n_label: str = "n") -> dict:
+    lo, hi = bootstrap_ci(mask)
+    return {f"{name}": share(mask), f"{name}_ci_low": lo, f"{name}_ci_high": hi,
+            f"{name}_{n_label}": int(len(np.asarray(mask)))}
+
+
+def original_metrics(df: pd.DataFrame, source: str) -> dict:
+    orig = df[(df["source"] == source) & df["twin_type"].isna()]
+    out = {f"{source}_n": len(orig)}
+    if orig.empty:
+        return out
+    out.update({f"{source}_{k}": v for k, v in rate("accuracy", orig["pred"] == orig["gold"]).items()})
+    out[f"{source}_macro_f1"] = final_macro_f1(orig["gold"], orig["pred"])
+    binary = (orig["pred"] == "true") == (orig["gold"] == "true")
+    out.update({f"{source}_{k}": v for k, v in rate("true_vs_not_accuracy", binary).items()})
+    for lab in FINAL_LABELS:
+        sub = orig[orig["gold"] == lab]
+        if len(sub):
+            out[f"{source}_recall_{lab}"] = share(sub["pred"] == lab)
+            out[f"{source}_context_coverage_{lab}"] = share(sub["context_status"] != "unchecked")
+    checked = orig[orig["context_status"] != "unchecked"]
+    if len(checked):
+        right = np.where(checked["gold"] == "true", checked["context_status"] == "match",
+                         checked["context_status"] == "other_event")
+        out.update({f"{source}_{k}": v for k, v in rate("context_accuracy_checked", right).items()})
+    out[f"{source}_image_text_share"] = share(orig["image_text_used"])
+    out[f"{source}_pred_counts"] = orig["pred"].value_counts().to_dict()
+    return out
+
+
+def twin_metrics(df: pd.DataFrame) -> dict:
+    out = {}
+    pred_of = df[df["twin_type"].isna()].set_index("id")["pred"].to_dict()
+    tw = df[df["twin_type"].notna()]
+    if len(t := tw[tw["twin_type"] == "IS"]):
+        out.update(rate("image_swap_misleading", t["pred"] == "misleading"))
+        out.update(rate("image_swap_not_true", t["pred"] != "true"))
+    if len(t := tw[tw["twin_type"] == "V"]):
+        t = t[t["base_id"].isin(pred_of)]      # only twins whose original was scored
+        out.update(rate("post_leakage", [p != pred_of[b] for p, b in zip(t["pred"], t["base_id"])]))
+    if len(t := tw[tw["twin_type"] == "C"]):
+        out.update(rate("unrelated_unverified", t["pred"] == "unverified"))
+    if len(t := tw[tw["twin_type"] == "B"]):
+        out.update(rate("swap_false", t["pred"] == "false"))
+    return out
+
+
+def ai_metrics(df: pd.DataFrame) -> dict:
+    out = {}
+    v_orig = df[(df["source"] == "verite") & df["twin_type"].isna() & df["p_ai_made"].notna()]
+    v_twin = df[(df["twin_type"] == "V") & df["p_ai_made"].notna()]
+    out["ai_warning_rate_verite_originals"] = share(v_orig["ai_warning"])
+    out["ai_warning_rate_vae_twins"] = share(v_twin["ai_warning"])
+    gen = df[(df["source"] == "m4fc") & (df["orig_label"] == "false (ai-generated)") & df["p_ai_made"].notna()]
+    out["ai_warning_recall_m4fc_ai_generated"] = share(gen["ai_warning"])
+    out["ai_warning_n_m4fc_ai_generated"] = len(gen)
+    return out
+
+
+def stage_metrics(preds: Path) -> dict:
+    df = pd.DataFrame(load_jsonl(preds))
+    df["twin_type"] = df["twin_type"].where(df["twin_type"].notna(), None)
+    result = {**original_metrics(df, "verite"), **original_metrics(df, "m4fc"),
+              **twin_metrics(df), **ai_metrics(df)}
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    (OUT_DIR / "metrics.json").write_text(json.dumps(result, indent=2, default=str))
+    flat = {k: v for k, v in result.items() if not isinstance(v, dict)}
+    pd.DataFrame([{"metric": k, "value": v} for k, v in flat.items()]).to_csv(OUT_DIR / "metrics.csv", index=False)
+    return result
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--stage", choices=["ocr", "ai", "verdict", "metrics"], required=True)
+    ap.add_argument("--limit", type=int, default=None, help="first N posts only (sample run)")
+    ap.add_argument("--preds", default=str(OUT_DIR / "preds.jsonl"))
+    args = ap.parse_args()
+    posts = all_posts(args.limit)
+    if args.stage == "ocr":
+        stage_ocr(posts)
+    elif args.stage == "ai":
+        stage_ai(posts)
+    elif args.stage == "verdict":
+        stage_verdict(posts, Path(args.preds))
+    else:
+        print(json.dumps(stage_metrics(Path(args.preds)), indent=2, default=str))
+
+
+if __name__ == "__main__":
+    main()

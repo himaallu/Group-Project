@@ -1,0 +1,7 @@
+# H11 · Combined text + photo verdict (Himasri) — code ready, numbers pending the Colab run
+
+1. **What runs:** `notebooks/H11_combined_colab.ipynb` (Colab T4): `src.multimodal.ai_label --fit` (CLIP ViT-L/14 probe on GenImage 96 px) → `photo_context --fit` (thresholds on VERITE **val**) → `make_post_twins` (VERITE test: 146 originals, 36 `_IS`, 72 `_V`, 46 `_C`) → `evaluate --stage ocr | ai | verdict | metrics` on those + 769 M4FC posts.
+2. **Settings:** image text Qwen2.5-VL-7B-Instruct 4-bit NF4 (greedy, ≤ 256 tokens, ≥ 4 words kept); photo lookup SigLIP 2 so400m, cosine ≥ 0.90; context NLI and claim NLI = zero-shot mDeBERTa-v3 XNLI; verdict head `models/verdict_twin_s42` + H4 calibration; RED-DOT web evidence with fact-check sites removed (`clean.py` list); rules in `src/multimodal/decide.py`; AI warning at P ≥ 0.5, never passed to `decide`; bootstrap 1,000 resamples, seed 42.
+3. **W&B:** off by default (team decision, see H5); set `USE_WANDB = True` in the notebook to log `H11_combined_s42`.
+4. **Key numbers:** to fill from `metrics.json` after the full run: VERITE 4-class macro-F1 and true-vs-not accuracy; `_IS` → misleading; `_V` post-level leakage (target 0); `_C` → unverified; context coverage per label.
+5. **Files:** `preds.jsonl`, `metrics.json`, `metrics.csv` here; caches in `features/multimodal/`; probe + thresholds in `models/H11/`; twins in `data/copies/multimodal/test.jsonl`. Photos stay on Drive; RED-DOT evidence is cloned into `data/raw/` (not committed).
