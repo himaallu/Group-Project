@@ -17,7 +17,7 @@ Inputs
     GenImage manifests + the 96 px cache (both in git); photos to score.
 
 Outputs
-    fit_probe() -> {"val_accuracy", "val_auroc", "path"}
+    fit_probe() -> {"val_accuracy", "val_auroc", ...}, also saved to results/H11/ai_probe.json
     ai_scores(paths) -> np.ndarray of P(AI-made), one per photo
 
 How to run
@@ -38,6 +38,7 @@ import numpy as np
 CLIP_NAME = "openai/clip-vit-large-patch14"
 CACHE = Path("data/processed/vision/genimage_debiased96_jpeg.pkl")
 PROBE = Path("models/H11/clip_probe.joblib")
+METRICS = Path("results/H11/ai_probe.json")
 WARN_AT = 0.5   # P(AI-made) at or above this shows the warning
 
 
@@ -103,8 +104,12 @@ def fit_probe(path: Path = PROBE) -> dict:
     p_va = probe.predict_proba(clip_features(x_va))[:, 1]
     path.parent.mkdir(parents=True, exist_ok=True)
     joblib.dump(probe, path)
-    return {"val_accuracy": round(float(((p_va >= 0.5) == y_va).mean()), 4),
-            "val_auroc": round(float(roc_auc_score(y_va, p_va)), 4), "path": str(path)}
+    result = {"val_accuracy": round(float(((p_va >= 0.5) == y_va).mean()), 4),
+              "val_auroc": round(float(roc_auc_score(y_va, p_va)), 4),
+              "n_train": int(len(y_tr)), "n_val": int(len(y_va)), "path": str(path)}
+    METRICS.parent.mkdir(parents=True, exist_ok=True)
+    METRICS.write_text(json.dumps(result, indent=2))      # so the paper's number has a file
+    return result
 
 
 @lru_cache(maxsize=1)
