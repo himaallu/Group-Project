@@ -1,0 +1,8 @@
+{
+  "t_entail": 0.1,
+  "t_contradict": 0.1,
+  "val_balanced_accuracy": 0.462,
+  "n_val_posts": 68,
+  "n_val_true_with_context": 21,
+  "n_val_false_with_context": 47
+}
