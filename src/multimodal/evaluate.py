@@ -4,7 +4,7 @@ What it does
     Runs in stages, so each heavy model loads once and is freed before the next
     (a 16 GB Colab T4 cannot hold them all), and every stage is cached on disk:
 
-        ocr      Qwen2.5-VL-7B (4-bit) reads text in every photo      -> features/multimodal/ocr_qwen25vl7b.jsonl
+        ocr      Qwen2.5-VL-7B (4-bit) reads text in every photo      -> features/multimodal/ocr_<model>.jsonl
         ai       CLIP probe P(AI-made) for every photo                -> features/multimodal/ai_scores.jsonl
         verdict  check_post on every post and twin (text pipeline,
                  photo context, rules), with the cached image text
