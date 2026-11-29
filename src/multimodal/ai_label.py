@@ -72,9 +72,11 @@ def clip_features(images: list, batch: int = 64) -> np.ndarray:
     out = []
     with torch.inference_mode():
         for start in range(0, len(images), batch):
-            feats = model.get_image_features(**processor(images=images[start:start + batch],
-                                                         return_tensors="pt").to(device))
-            feats = feats.float().cpu().numpy()
+            pixels = processor(images=images[start:start + batch], return_tensors="pt")["pixel_values"]
+            # Same as get_image_features in transformers 4.x, written out because
+            # transformers 5 returns an output object there instead of a tensor.
+            pooled = model.vision_model(pixel_values=pixels.to(device)).pooler_output
+            feats = model.visual_projection(pooled).float().cpu().numpy()
             out.append(feats / np.linalg.norm(feats, axis=1, keepdims=True))
     return np.concatenate(out)
 

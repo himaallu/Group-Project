@@ -104,6 +104,8 @@ def embed_images(paths: list[str], batch: int = 16) -> np.ndarray:
         for start in range(0, len(paths), batch):
             images = [Image.open(p).convert("RGB") for p in paths[start:start + batch]]
             feats = model.get_image_features(**processor(images=images, return_tensors="pt").to(device))
+            if not torch.is_tensor(feats):     # transformers 5 returns an output object
+                feats = feats.pooler_output
             out.append(_normalise(feats.float().cpu().numpy()))
     return np.concatenate(out) if out else np.zeros((0, 1152), dtype=np.float32)
 
