@@ -42,6 +42,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 
 import numpy as np
@@ -69,6 +70,41 @@ def all_posts(limit: int | None = None) -> list[dict]:
 def unique_paths(posts: list[dict]) -> list[str]:
     """Every photo path, once, in a fixed order."""
     return sorted({p["image_path"] for p in posts if p.get("image_path")})
+
+
+# ---------------------------------------------------------------- input checks
+
+def check_inputs(posts: list[dict], stage: str) -> None:
+    """Stop with a clear message if a stage would silently run without its inputs.
+
+    Missing photos, RED-DOT files or the evidence library are skipped quietly by the
+    lower-level code (by design, for single missing files), so a fresh Colab session
+    that skipped step 2 would otherwise produce a full but meaningless run.
+    """
+    from src.multimodal.posts import reddot_dir
+    from src.multimodal.read_image import image_key, load_cache
+
+    paths = unique_paths(posts)
+    present = [p for p in paths if Path(p).exists()]
+    problems = []
+    if paths and len(present) < 0.5 * len(paths):
+        problems.append(f"only {len(present)}/{len(paths)} photos on disk: run step 2 (get_photos) in this session")
+    if stage == "verdict":
+        if any(p["source"] == "verite" for p in posts) and not any(reddot_dir().glob("*.json")):
+            problems.append(f"no RED-DOT evidence in {reddot_dir()}: run the RED-DOT lines of step 2")
+        # src.retrieval.index raises on import when the library is missing, and the
+        # pipeline then quietly uses no evidence, so check the folder directly.
+        index_dir = Path(os.environ.get("TWINCHECK_INDEX", "models/index_v1"))
+        if any(p["source"] == "m4fc" for p in posts) and not (index_dir / "snippets.jsonl").exists():
+            problems.append(f"no evidence library in {index_dir}: run the build_index download cell")
+        ocr, ai = load_cache(), load_ai_cache()
+        if present and sum(image_key(p) in ocr for p in present) < 0.5 * len(present):
+            problems.append("image text missing for most photos: run --stage ocr first")
+        if present and sum(p in ai for p in present) < 0.5 * len(present):
+            problems.append("AI scores missing for most photos: run --stage ai first")
+    if problems:
+        raise SystemExit("Stopped before the " + stage + " stage:\n  - " + "\n  - ".join(problems)
+                         + "\n(add --force to run anyway)")
 
 
 # ---------------------------------------------------------------- stages
@@ -236,8 +272,11 @@ def main() -> None:
     ap.add_argument("--stage", choices=["ocr", "ai", "verdict", "metrics"], required=True)
     ap.add_argument("--limit", type=int, default=None, help="first N posts only (sample run)")
     ap.add_argument("--preds", default=str(OUT_DIR / "preds.jsonl"))
+    ap.add_argument("--force", action="store_true", help="skip the input checks")
     args = ap.parse_args()
     posts = all_posts(args.limit)
+    if args.stage != "metrics" and not args.force:
+        check_inputs(posts, args.stage)
     if args.stage == "ocr":
         stage_ocr(posts)
     elif args.stage == "ai":
