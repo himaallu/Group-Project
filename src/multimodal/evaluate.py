@@ -5,6 +5,7 @@ What it does
     (a 16 GB Colab T4 cannot hold them all), and every stage is cached on disk:
 
         ocr      Qwen2.5-VL-7B (4-bit) reads text in every photo      -> features/multimodal/ocr_<model>.jsonl
+                 (both caches move with env TWINCHECK_CACHE_DIR, e.g. to Google Drive)
         ai       CLIP probe P(AI-made) for every photo                -> features/multimodal/ai_scores.jsonl
         verdict  check_post on every post and twin (text pipeline,
                  photo context, rules), with the cached image text
@@ -53,7 +54,7 @@ from src.multimodal.decide import FINAL_LABELS
 from src.multimodal.posts import m4fc_posts
 
 TWINS_FILE = Path("data/copies/multimodal/test.jsonl")
-AI_CACHE = Path("features/multimodal/ai_scores.jsonl")
+AI_CACHE = Path(os.environ.get("TWINCHECK_CACHE_DIR", "features/multimodal")) / "ai_scores.jsonl"
 OUT_DIR = Path("results/H11")
 SEED, RESAMPLES = 42, 1000
 

@@ -42,8 +42,10 @@ def model_name() -> str:
     return os.environ.get("TWINCHECK_VLM", "Qwen/Qwen2.5-VL-7B-Instruct")
 
 
-# One cache file per model, so 7B and 3B answers are never mixed.
-CACHE = Path(f"features/multimodal/ocr_{model_name().split('/')[-1].lower()}.jsonl")
+# One cache file per model, so 7B and 3B answers are never mixed. TWINCHECK_CACHE_DIR
+# can point at a Google Drive folder so progress survives a Colab disconnect.
+CACHE_DIR = Path(os.environ.get("TWINCHECK_CACHE_DIR", "features/multimodal"))
+CACHE = CACHE_DIR / f"ocr_{model_name().split('/')[-1].lower()}.jsonl"
 
 
 @lru_cache(maxsize=1)
