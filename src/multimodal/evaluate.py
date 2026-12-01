@@ -37,6 +37,7 @@ How to run
     python -m src.multimodal.evaluate --stage ai
     python -m src.multimodal.evaluate --stage verdict
     python -m src.multimodal.evaluate --stage metrics
+    python -m src.multimodal.evaluate --stage analysis   # paired vs no-photo run, diagnostics
 """
 
 from __future__ import annotations
@@ -268,14 +269,99 @@ def stage_metrics(preds: Path) -> dict:
     return result
 
 
+def exact_mcnemar_p(fixed: int, broken: int) -> float:
+    """Two-sided exact McNemar p-value (binomial test on the discordant pairs)."""
+    from math import comb
+    n, k = fixed + broken, min(fixed, broken)
+    if n == 0:
+        return 1.0
+    return float(min(1.0, 2 * sum(comb(n, i) for i in range(k + 1)) / 2 ** n))
+
+
+def stage_analysis(preds: Path, reference: Path) -> dict:
+    """Extra numbers for the paper -> results/H11/analysis.json.
+
+    reference: predictions of the same posts made WITHOUT photo checks
+    (results/H11/run_without_photos/preds.jsonl), for a paired comparison.
+    """
+    from collections import Counter
+
+    df = pd.DataFrame(load_jsonl(preds))
+    ref = {r["id"]: r for r in load_jsonl(reference)}
+    orig = df[(df["source"] == "verite") & df["twin_type"].isna()]
+    out = {}
+
+    # 1. With vs without the photo checks, same 146 VERITE posts (paired).
+    with_ok = (orig["pred"] == orig["gold"]).to_numpy()
+    without_ok = np.array([ref[i]["pred"] == g for i, g in zip(orig["id"], orig["gold"])])
+    fixed, broken = int((with_ok & ~without_ok).sum()), int((~with_ok & without_ok).sum())
+    out["photo_vs_no_photo"] = {
+        "n": int(len(orig)), "accuracy_with": share(with_ok), "accuracy_without": share(without_ok),
+        "macro_f1_with": final_macro_f1(orig["gold"], orig["pred"]),
+        "macro_f1_without": final_macro_f1(orig["gold"], [ref[i]["pred"] for i in orig["id"]]),
+        "fixed": fixed, "broken": broken, "mcnemar_exact_p": exact_mcnemar_p(fixed, broken)}
+    for twin, target, name in (("C", "unverified", "unrelated_unverified"),
+                               ("IS", "misleading", "image_swap_misleading")):
+        t = df[df["twin_type"] == twin]
+        out["photo_vs_no_photo"][f"{name}_with"] = share(t["pred"] == target)
+        out["photo_vs_no_photo"][f"{name}_without"] = share([ref[i]["pred"] == target for i in t["id"]])
+
+    # 2. What the photo-context check said, by gold label (VERITE originals).
+    out["context_by_gold"] = {f"{g}|{c}": n for (g, c), n in
+                              Counter(zip(orig["gold"], orig["context_status"])).items()}
+    checked = orig[orig["context_status"] != "unchecked"]
+    true_ok = (checked[checked["gold"] == "true"]["context_status"] == "match")
+    other_ok = (checked[checked["gold"] != "true"]["context_status"] == "other_event")
+    out["context_balanced_accuracy_checked"] = (share(true_ok) + share(other_ok)) / 2 \
+        if len(true_ok) and len(other_ok) else None
+    out["claim_label_by_gold"] = {f"{g}|{c}": n for (g, c), n in
+                                  Counter(zip(orig["gold"], orig["claim_label"])).items()}
+
+    # 3. Diagnostic only (rule order chosen AFTER seeing test results, so not a result):
+    #    let "photo shows another event" override a "contradicted" claim.
+    alt = np.where(orig["context_status"] == "other_event", "misleading", orig["pred"])
+    out["diagnostic_context_first"] = {"accuracy": share(alt == orig["gold"].to_numpy()),
+                                       "macro_f1": final_macro_f1(orig["gold"], alt),
+                                       "note": "post-hoc rule order; must be re-fitted on validation before use"}
+
+    # 4. AI score of each VERITE photo vs its VAE twin (paired, both photos scored).
+    ai = load_ai_cache()
+    pairs = []
+    for path, p_twin in ai.items():
+        if "vae_reconstructed" in path:
+            name = Path(path).name.replace("_vae_twin.jpg", ".jpg")
+            p_orig = next((p for q, p in ai.items() if q.endswith("/images/" + name)), None)
+            if p_orig is not None:
+                pairs.append((p_orig, p_twin))
+    if pairs:
+        a = np.array(pairs)
+        out["ai_vae_pairs"] = {"n": int(len(a)), "mean_p_original": float(a[:, 0].mean()),
+                               "mean_p_twin": float(a[:, 1].mean()),
+                               "warnings_original": int((a[:, 0] >= 0.5).sum()),
+                               "warnings_twin": int((a[:, 1] >= 0.5).sum())}
+
+    # 5. M4FC: claim labels and the "always not true" base rate.
+    m4 = df[df["source"] == "m4fc"]
+    out["m4fc_claim_labels"] = m4["claim_label"].value_counts().to_dict()
+    out["m4fc_not_true_base_rate"] = share(m4["gold"] != "true")
+
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    (OUT_DIR / "analysis.json").write_text(json.dumps(out, indent=2, default=str))
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--stage", choices=["ocr", "ai", "verdict", "metrics"], required=True)
+    ap.add_argument("--stage", choices=["ocr", "ai", "verdict", "metrics", "analysis"], required=True)
     ap.add_argument("--limit", type=int, default=None, help="first N posts only (sample run)")
     ap.add_argument("--preds", default=str(OUT_DIR / "preds.jsonl"))
     ap.add_argument("--force", action="store_true", help="skip the input checks")
     args = ap.parse_args()
     posts = all_posts(args.limit)
+    if args.stage == "analysis":
+        print(json.dumps(stage_analysis(Path(args.preds), OUT_DIR / "run_without_photos" / "preds.jsonl"),
+                         indent=2, default=str))
+        return
     if args.stage != "metrics" and not args.force:
         check_inputs(posts, args.stage)
     if args.stage == "ocr":

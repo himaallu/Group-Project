@@ -1,0 +1,56 @@
+{
+  "photo_vs_no_photo": {
+    "n": 146,
+    "accuracy_with": 0.2876712328767123,
+    "accuracy_without": 0.2465753424657534,
+    "macro_f1_with": 0.17584415584415586,
+    "macro_f1_without": 0.13107287449392713,
+    "fixed": 6,
+    "broken": 0,
+    "mcnemar_exact_p": 0.03125,
+    "unrelated_unverified_with": 0.782608695652174,
+    "unrelated_unverified_without": 1.0,
+    "image_swap_misleading_with": 0.16666666666666666,
+    "image_swap_misleading_without": 0.0
+  },
+  "context_by_gold": {
+    "misleading|unchecked": 19,
+    "true|unchecked": 34,
+    "false|unchecked": 34,
+    "misleading|other_event": 27,
+    "misleading|match": 8,
+    "true|other_event": 10,
+    "false|other_event": 11,
+    "true|match": 2,
+    "false|match": 1
+  },
+  "context_balanced_accuracy_checked": 0.48758865248226946,
+  "claim_label_by_gold": {
+    "misleading|unverified": 10,
+    "true|contradicted": 32,
+    "false|contradicted": 34,
+    "false|supported": 2,
+    "misleading|contradicted": 42,
+    "false|unverified": 10,
+    "true|unverified": 12,
+    "true|supported": 2,
+    "misleading|supported": 2
+  },
+  "diagnostic_context_first": {
+    "accuracy": 0.3767123287671233,
+    "macro_f1": 0.26252243270189435,
+    "note": "post-hoc rule order; must be re-fitted on validation before use"
+  },
+  "ai_vae_pairs": {
+    "n": 23,
+    "mean_p_original": 0.19409130434782607,
+    "mean_p_twin": 0.18580434782608693,
+    "warnings_original": 3,
+    "warnings_twin": 3
+  },
+  "m4fc_claim_labels": {
+    "contradicted": 759,
+    "supported": 10
+  },
+  "m4fc_not_true_base_rate": 0.7958387516254877
+}
