@@ -150,54 +150,12 @@ Two team members checked 120 text twins by hand, 30 of them jointly (Cohen's $\k
 %% =====================================================================
 
 \subsection{System overview}
-Figure~\ref{fig:overview} shows how a post is checked. The text branch produces a verdict for every claim, including claims written inside the photo; the photo-context branch says whether the photo belongs to the event in the caption; a fixed rules table combines the two into one of four final labels. The AI-image score is computed after the decision and reported next to it.
+Figure~\ref{fig:overview} shows the whole system, from data to results, for the image, text and whole-post parts. The text branch produces a verdict for every claim, including claims written inside the photo; the photo-context branch says whether the photo belongs to the event in the caption; a fixed rules table combines the two into one of four final labels. The AI-image score is computed after the decision and reported next to it.
 
 \begin{figure}[t]
 \centering
-\resizebox{\textwidth}{!}{%
-\begin{tikzpicture}[
-  font=\footnotesize,
-  box/.style={draw, rounded corners=1pt, align=center, minimum height=9mm, inner sep=3pt, fill=white},
-  side/.style={draw, dashed, rounded corners=1pt, align=center, minimum height=9mm, inner sep=3pt},
-  arr/.style={-{Stealth[length=2mm]}},
-  node distance=6mm]
-% inputs
-\node[box] (post) at (0,0) {Post\\text + photo};
-% text row
-\node[box] (ocr) at (3.0,1.5) {Text in photo\\Qwen2.5-VL-7B\\(4-bit)};
-\node[box, right=of ocr] (claims) {Claims\\Qwen3-8B\\(4-bit)};
-\node[box, right=of claims] (evid) {Evidence\\BM25 + BGE-M3,\\reranker};
-\node[box, right=of evid] (nli) {NLI + entity\\match, verdict\\head (twin loss)};
-\node[box, right=of nli] (cv) {Claim verdict\\supported /\\contradicted /\\unverified};
-% photo-context row
-\node[box] (look) at (3.0,-1.5) {Photo lookup\\SigLIP 2\\(664 photos)};
-\node[box, right=of look] (ctx) {Caption vs.\\web context\\(NLI)};
-\node[box, right=of ctx] (cs) {Photo status\\match / other\\event / unchecked};
-% decision
-\node[box, very thick, right=8mm of cv.east, anchor=west, yshift=-15mm] (rules) {Rules\\table};
-\node[box, right=of rules] (final) {Post verdict\\true / false /\\misleading /\\unverified};
-% AI branch
-\node[side] (ai) at (3.0,-3.4) {AI-image score\\CLIP ViT-L/14\\probe};
-\node[side, right=of ai] (warn) {Warning shown\\beside the\\verdict};
-\node[right=3mm of warn, align=left, font=\footnotesize\itshape] {computed after the decision;\\never an input to the rules};
-% arrows
-\draw[arr] (post.north) |- (ocr.west);
-\draw[arr] (post.south) |- (look.west);
-\draw[arr] ([xshift=-3mm]post.north) |- ([yshift=4mm]ocr.north) -| (claims.north);
-\draw[arr] (ocr) -- (claims);
-\draw[arr] (claims) -- (evid);
-\draw[arr] (evid) -- (nli);
-\draw[arr] (nli) -- (cv);
-\draw[arr] (look) -- (ctx);
-\draw[arr] (ctx) -- (cs);
-\draw[arr] (cv.east) -| (rules.north);
-\draw[arr] (cs.east) -| (rules.south);
-\draw[arr] (rules) -- (final);
-\draw[arr, dashed] ([xshift=-3mm]post.south) |- (ai.west);
-\draw[arr, dashed] (ai) -- (warn);
-\end{tikzpicture}
-}%
-\caption{Checking one post. Solid arrows feed the verdict; the dashed AI-image branch is computed after the decision and only displayed. Text twins train and test the verdict head; image and post twins test the branches and the rules.}
+\includegraphics[width=\textwidth]{figures/fig0_full_architecture.png}
+\caption{Whole system in six stages. Image row: GenImage and VERITE photos are pre-processed to pixels only, VAE twins are made, three detectors give an AI score, and the leakage test compares a verdict that uses this score with one that does not. Text row: claims with web snippets are cleaned, text twins are built, and the text pipeline feeds a verdict head trained with the twin loss. Whole-post row: post twins test the combined system; photo checks read text in the photo (passed to the text pipeline) and compare the caption with the photo's web context; a rules table combines this with the claim verdict. The AI score is shown only as a warning and never enters the rules. Results are taken from \code{results/}.}
 \label{fig:overview}
 \end{figure}
 
