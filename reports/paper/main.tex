@@ -150,12 +150,12 @@ Two team members checked 120 text twins by hand, 30 of them jointly (Cohen's $\k
 %% =====================================================================
 
 \subsection{System overview}
-Figure~\ref{fig:overview}A shows how a post is checked in six steps (input, read, evidence, check, decide, output), and Figure~\ref{fig:overview}B shows how each part is tested with twins. The claim check produces a verdict for every claim, including claims written inside the photo; the photo-context check says whether the photo belongs to the event in the caption; a fixed rules table combines the two into one of four final labels. The AI-image check runs alongside, and its score is reported next to the verdict without entering the rules.
+Figure~\ref{fig:overview} summarises how a post is checked and how each part is tested with twins. The claim check produces a verdict for every claim, including claims written inside the photo; the photo-context check says whether the photo belongs to the event in the caption; a fixed rules table combines the two into one of four final labels. The AI-image check runs alongside, and its score is reported next to the verdict without entering the rules.
 
 \begin{figure}[t]
 \centering
-\includegraphics[width=\textwidth]{figures/fig0_architecture_overview.png}
-\caption{Overview of the work. (A) How a post is checked: claims are read from the message and from text inside the photo, evidence is gathered for the claims and for the photo, the claim check and the photo-context check feed a fixed rules table, and the post receives one of four verdicts with confidence and cited sources. The AI-image check (dashed) produces only a warning beside the verdict and is never an input to the rules. (B) How it is tested: each family of one-change twins targets one question, with the main findings from \code{results/}.}
+\includegraphics[width=\textwidth]{figures/fig0_overview.png}
+\caption{Overview. A forwarded post is checked twice, once for its claims against web evidence and once for whether its photo comes from the event described, and the two checks give one verdict with cited sources. Whether the photo looks AI-made is reported only as a warning and never decides. Below: each twin changes one thing, and the verdict should flip or stay accordingly; the numbers are the main results.}
 \label{fig:overview}
 \end{figure}
 
