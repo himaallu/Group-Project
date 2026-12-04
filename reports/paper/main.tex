@@ -155,7 +155,7 @@ Figure~\ref{fig:overview} summarises how a post is checked and how each part is 
 \begin{figure}[t]
 \centering
 \includegraphics[width=\textwidth]{figures/fig0_overview.png}
-\caption{Overview. A forwarded post is checked twice, once for its claims against web evidence and once for whether its photo comes from the event described, and the two checks give one verdict with cited sources. Whether the photo looks AI-made is reported only as a warning and never decides. Below: each twin changes one thing, and the verdict should flip or stay accordingly; the numbers are the main results.}
+\caption{Overview of the system and its evaluation. A forwarded post is checked twice: its claims, including text read from the photo, are verified against retrieved web evidence by an inference model and a verdict head trained with the twin loss; and the photo is located and its earlier web context compared with the caption. A rules table turns both checks into one calibrated verdict with cited sources. The AI-image score is reported only as a warning and never enters the decision. All large language models run 4-bit quantised. Bottom: each family of twins changes one thing, with the expected behaviour and the main result.}
 \label{fig:overview}
 \end{figure}
 
