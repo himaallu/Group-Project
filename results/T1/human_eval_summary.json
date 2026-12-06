@@ -1,0 +1,52 @@
+{
+  "n_ratings": 100,
+  "blank_rows": {},
+  "agreement_en": {
+    "raters": [
+      "author_a",
+      "author_b"
+    ],
+    "n_shared": 40,
+    "verdict_correct": {
+      "kappa": 0.494,
+      "weighted": null,
+      "agreement": 0.75
+    },
+    "sentences_supported": {
+      "kappa": 0.349,
+      "weighted": null,
+      "agreement": 0.575
+    },
+    "readability": {
+      "kappa": 0.477,
+      "weighted": "quadratic",
+      "agreement": 0.55
+    }
+  },
+  "averages": {
+    "author_b/en": {
+      "n": 40,
+      "verdict_correct": 0.475,
+      "supported_yes": 0.55,
+      "supported_partly": 0.25,
+      "supported_no": 0.2,
+      "readability_mean": 4.08
+    },
+    "author_a/en": {
+      "n": 40,
+      "verdict_correct": 0.375,
+      "supported_yes": 0.35,
+      "supported_partly": 0.5,
+      "supported_no": 0.15,
+      "readability_mean": 3.9
+    },
+    "author_c/ar": {
+      "n": 20,
+      "verdict_correct": 0.1,
+      "supported_yes": 0.25,
+      "supported_partly": 0.5,
+      "supported_no": 0.25,
+      "readability_mean": 3.7
+    }
+  }
+}

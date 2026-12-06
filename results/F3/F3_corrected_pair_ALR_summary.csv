@@ -1,0 +1,7 @@
+Split,Model,Pairs,Original Accuracy,Twin Accuracy,Changed Verdicts,ALR (%)
+test,decoupled,36,0.5277777777777778,0.5277777777777778,4,11.11111111111111
+test,fused,36,0.5555555555555556,0.5555555555555556,8,22.22222222222222
+test,fused + image embedding,36,0.5555555555555556,0.5277777777777778,9,25.0
+validation,decoupled,32,0.8125,0.71875,3,9.375
+validation,fused,32,0.78125,0.6875,5,15.625
+validation,fused + image embedding,32,0.78125,0.6875,3,9.375
