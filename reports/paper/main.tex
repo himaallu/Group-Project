@@ -62,7 +62,7 @@ We address five research questions:
 
 To our knowledge, the contributions are: (i) one-change twins built from real fact-checked claims with web evidence, covering evidence swaps, unrelated evidence, paraphrases and Arabic or mixed translations, and extended to image twins and whole-post twins; (ii) a twin loss that trains a small verdict head to follow the evidence; (iii) a paired test of \emph{authenticity leakage}, showing that an image-authenticity score fed into a verdict changes verdicts on content-preserving images; (iv) a combined post verdict in which the authenticity score is reported but never decides, evaluated with post-level twins, label-only baselines and an oracle-free photo lookup, which shows that its photo checks help only when the photo is already known; and (v) evidence, across both modalities, that accuracy alone rewards models that take shortcuts. All large language models (LLMs) in the system run 4-bit quantised, so every experiment fits a single 16\,GB GPU.
 
-The rest of the paper reviews related work (Section~\ref{sec:related}), describes the data and twins (Section~\ref{sec:data}) and the system (Section~\ref{sec:methods}), reports results for each research question (Section~\ref{sec:results}), and discusses them together with limitations and ethics (Sections~\ref{sec:discussion} and~\ref{sec:conclusion}).
+The rest of the paper reviews related work (Section~\ref{sec:related}), describes the methodology, including data, twins, system and design decisions (Section~\ref{sec:data}), reports results for each research question (Section~\ref{sec:results}), and discusses them together with limitations and ethics (Sections~\ref{sec:discussion} and~\ref{sec:conclusion}).
 
 %% =====================================================================
 \section{Related work}\label{sec:related}
@@ -78,10 +78,11 @@ A ResNet-50 trained on one GAN with blur and JPEG augmentation transfers to othe
 Out-of-context misinformation pairs a real photo with a caption about another event~\cite{luo2021newsclippings}. VERITE~\cite{papadopoulos2024verite} provides real-world true, miscaptioned and out-of-context image--caption pairs, and RED-DOT~\cite{papadopoulos2023reddot} adds web evidence retrieved for them. Papadopoulos et al.~\cite{papadopoulos2025similarity} found that simple image--text similarity rivals complex detectors, and FALSDO~\cite{chen2026falsdo} identified verifier failures that follow image artefacts rather than meaning. SynCred-Bench~\cite{yang2026syncred} reports that 15 multimodal LLMs reach only 10.5\% true-positive rate at 5\% false-positive rate on AI-generated images carrying claims. FakeWorld~\cite{gao2026fakeworld} treats authenticity and veracity in one benchmark; we instead test that the two stay apart and measure what happens when they do not.
 
 %% =====================================================================
-\section{Data and twins}\label{sec:data}
+\section{Methodology}\label{sec:data}
+This section describes the datasets and twins (Sections~\ref{sec:datasets}--\ref{sec:quality}), the system and how its parts were trained (Sections~\ref{sec:methods}--\ref{sec:compute}), the main design decisions and the alternatives that were rejected (Section~\ref{sec:decisions}), and the evaluation protocol (Section~\ref{sec:evaluation}).
 %% =====================================================================
 
-\subsection{Datasets}
+\subsection{Datasets}\label{sec:datasets}
 Table~\ref{tab:data} lists the public datasets. MultiFC~\cite{augenstein2019multifc} holds claims from 26 fact-checking sites with up to ten Google snippets each; because its official test labels were never released, we use the labelled train and validation files and split them 80/10/10 by label with seed 42. AVeriTeC~\cite{schlichtkrull2023averitec} serves as a second English test set; each annotator question--answer pair becomes one snippet. X-FACT~\cite{gupta2021xfact} supplies Arabic claims with snippets, and M4FC~\cite{geng2025m4fc} supplies real Arabic claims with images and no evidence text, which we use for evaluation only. For images, GenImage~\cite{zhu2023genimage} trains and tests the AI-image detectors, and VERITE~\cite{papadopoulos2024verite}, with RED-DOT web evidence~\cite{papadopoulos2023reddot}, is used for image twins and for the combined post verdict.
 
 \begin{table}[t]
@@ -140,14 +141,10 @@ An image twin should alter the authenticity signal of a photo without altering w
 
 Post twins move the twin idea to whole posts on the VERITE test split (146 posts: 46 true, 46 miscaptioned, 54 out-of-context). An image-swap twin (\tw{IS}) keeps a true caption and its evidence but shows VERITE's out-of-context photo for the same caption, so the post becomes misleading; the swapped photos come from the test or training split, never from validation, so 29 of the 36 remain in a photo library that excludes only the test split. A VAE twin (\tw{V}) replaces the photo by its VAE twin, so the label must not change. An unrelated twin (\tw{C}) replaces the claim evidence of a true post with that of a post sharing no content word, so the post becomes unverified. The photos for the post experiment were rebuilt from public sources: 476 of 664 VERITE photos and 143 of 218 VAE twins (the rest have dead links), and all 603 M4FC photos; 26 of the 72 \tw{V} posts therefore have no twin photo.
 
-\subsection{Quality checks and gold sets}
+\subsection{Quality checks and gold sets}\label{sec:quality}
 Two authors checked 120 text twins by hand, 30 of them jointly (Cohen's $\kappa = 0.57$~\cite{cohen1960kappa}, 83\% agreement). Nearly all \tw{P} (97.5\%) and \tw{C} (100\%) twins were valid, but only 22.5\% of \tw{B} twins were clean contradictions of the claim, and 27 of 50 checked translations (54\%) were fully correct. Thirty VAE twins were inspected by eye. Two gold sets were labelled by hand and used only for testing: 300 snippet--claim NLI pairs (150 English, 150 Arabic) and 300 chat-style messages with their gold claims (102 English, 99 Arabic, 99 mixed).
 
-%% =====================================================================
-\section{Methods}\label{sec:methods}
-%% =====================================================================
-
-\subsection{System overview}
+\subsection{System overview}\label{sec:methods}
 Figure~\ref{fig:overview} summarises how a post is checked and how each part is tested with twins. The claim check produces a verdict for every claim, including claims written inside the photo; the photo-context check says whether the photo belongs to the event in the caption; a fixed rules table combines the two into one of four final labels. The AI-image check runs alongside, and its score is reported next to the verdict without entering the rules.
 
 \begin{figure}[t]
@@ -160,7 +157,7 @@ Figure~\ref{fig:overview} summarises how a post is checked and how each part is 
 \subsection{Claim check}\label{sec:text}
 Figure~\ref{fig:nlp} details the claim check. Claim extraction uses 4-bit Qwen3-8B~\cite{qwen2025qwen3} with six examples (two per language) and returns a JSON list of claims in the message's language; an open model keeps messages on local hardware. For the demonstration system, evidence comes from an offline library of 163,244 cleaned snippets indexed with BM25~\cite{robertson2009bm25} and with BGE-M3~\cite{chen2024bgem3} embeddings in FAISS~\cite{johnson2019faiss}; in the experiments each claim brings its own snippets, which keeps the evidence under our control as the twin tests require. A cross-encoder reranker (\code{bge-reranker-v2-m3}) scores the relevance of each snippet. A natural language inference (NLI) model, \code{mDeBERTa-v3-base-xnli-multilingual-nli-2mil7}~\cite{laurer2022mdeberta,he2023debertav3,conneau2018xnli} used zero-shot, labels each snippet--claim pair as entailment, contradiction or neutral.
 
-Ten features summarise the evidence for a claim: relevance-weighted entailment, contradiction and neutral probabilities; the strongest entailment and contradiction among relevant snippets; the share of relevant snippets; the share of the claim's place, date and person entities found in the evidence; and the number of snippets. A multilayer perceptron ($10 \rightarrow 64 \rightarrow 3$, dropout 0.2) turns them into verdict probabilities, which are calibrated with temperature scaling~\cite{guo2017calibration} and an ``unverified'' threshold fitted on validation data. Finally, 4-bit Qwen3-8B writes one or two sentences in the claim's language that cite only the top three snippets. Every component was compared with at least one alternative on our data (Section~\ref{sec:res-rq2}).
+Ten features summarise the evidence for a claim: relevance-weighted entailment, contradiction and neutral probabilities; the strongest entailment and contradiction among relevant snippets; the share of relevant snippets; the share of the claim's place, date and person entities found in the evidence; and the number of snippets. A multilayer perceptron ($10 \rightarrow 64 \rightarrow 3$, dropout 0.2) turns them into verdict probabilities, which are calibrated with temperature scaling~\cite{guo2017calibration} and an ``unverified'' threshold fitted on validation data. Finally, 4-bit Qwen3-8B writes one or two sentences in the claim's language that cite only the top three snippets. Every component was compared with at least one alternative on our data (Section~\ref{sec:decisions}).
 
 \begin{figure}[t]
 \centering
@@ -212,7 +209,7 @@ The combined system checks a post in four steps (Figure~\ref{fig:overview}).
 
 \textit{AI label.} The CLIP probe, refitted on the same 96\,px GenImage training images, returns $P(\mathrm{AI})$ for the photo after the same pre-processing, and a warning is shown when $P(\mathrm{AI}) \geq 0.5$. This score is computed after the decision and is not an argument of the decision function, which a unit test checks; the \tw{V} post twins therefore test this design rather than measure a learned behaviour.
 
-\subsection{Quantisation and compute}
+\subsection{Quantisation and compute}\label{sec:compute}
 Every LLM in this study runs 4-bit with bitsandbytes (Table~\ref{tab:quant}). Qwen3-8B needs about 16\,GB of memory in 16-bit but 5--6\,GB in 4-bit, and Qwen2.5-VL-7B occupied 5.8\,GB, so each fits a single 16\,GB NVIDIA T4; the reranker, NLI model, detectors and verdict head run in full precision. Almost all runs used a single NVIDIA T4, one fine-tuning run of the NLI model used an NVIDIA L4, and the combined run is staged so that only one large model is in memory at a time.
 
 \begin{table}[t]
@@ -232,7 +229,33 @@ Deployed ViT-B/16 detector & ViT-B/16 & dynamic INT8 (ONNX) \\
 \end{tabular}
 \end{table}
 
-\subsection{Evaluation}
+\subsection{Design decisions and trade-offs}\label{sec:decisions}
+Table~\ref{tab:decisions} lists the main technical decisions, the alternatives we tried or considered, and why they were rejected. Three principles guided the choices. First, a component was replaced by a larger or more complex one only when the larger one was clearly better on our data; otherwise the smaller, faster or more interpretable option was kept. Second, any input that can act as a shortcut (fact-checking snippets, file formats, the authenticity score) was removed or kept out of the verdict, even at a cost in accuracy. Third, everything had to run on a single 16\,GB GPU, which is why every LLM is 4-bit quantised.
+
+\begin{table}[t]
+\caption{Main design decisions, the alternatives considered and the reason for the choice}\label{tab:decisions}
+\footnotesize
+\begin{tabularx}{\textwidth}{@{}>{\raggedright\arraybackslash}p{2.0cm}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}p{2.6cm}>{\raggedright\arraybackslash}X@{}}
+\toprule
+Decision & Chosen & Alternatives & Why the alternatives were rejected \\
+\midrule
+Claim extraction & Qwen3-8B, 4-bit, few-shot & rule-based splitter; Qwen3-4B & splitter F1 0.786 vs 0.984; Qwen3-4B similar (0.977), 8B kept as the model shared with twin generation \\
+Retrieval & BM25 + BGE-M3 & each alone & recall@5 0.945 vs 0.91 / 0.87 (English), 0.92 vs 0.86 / 0.80 (Arabic) \\
+Relevance & reranker, fine-tuned & off the shelf; none & pair accuracy 0.719 vs 0.980; without it macro-F1 $-5.1$, ESR $-21.0$ points \\
+NLI & mDeBERTa-v3, zero-shot & two fine-tuned versions; larger NLI models & weak labels made v1 collapse (0.371 $\rightarrow$ 0.124); v2 tied (0.403 vs 0.407); larger models gave overlapping intervals, and one model covers English and Arabic \\
+Verdict model & MLP head + twin loss & logistic regression, LightGBM with twins as data; QLoRA Qwen3-4B & tree and linear models cannot use the KL term and reach 8.5--9.3 lower ESR; QLoRA is more accurate but follows the evidence less and needs far more compute \\
+Image input & pixels only, 96\,px, shared JPEG tables & original files & file format and size alone give accuracy 1.000; cost: fine generation traces are lost \\
+Detector & ViT-B/16 (deployed), CLIP probe & ResNet-50; DIRE & ResNet-50 lower AUROC in every seed; DIRE needs a diffusion inversion per image, too slow \\
+Deployment & ViT-B/16 dynamic INT8 & ResNet-50 INT8 & INT8 changed ResNet-50 logits by up to 10.7, so it stays FP32 \\
+Authenticity score & reported, never an input & fused into the verdict & verdict changes on image twins rise from 13.3\% to 18.3\% with no accuracy gain \\
+Post decision & fixed rules table & learned fusion & too few labelled posts to train it; rules keep the AI score out and stay inspectable (rule order is a known weakness) \\
+Photo lookup & closed library of known photos & reverse image search & no offline search engine; the closed library turned out to be an oracle (Section~\ref{sec:res-rq5}) \\
+LLM precision & 4-bit (NF4) & 16-bit & Qwen3-8B needs about 16\,GB in 16-bit but 5--6\,GB in 4-bit \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Evaluation}\label{sec:evaluation}
 Text systems are scored with shared functions. On original claims we report macro-F1, the area under the ROC curve (AUROC) and expected calibration error (ECE, 15 bins). On twins, \emph{evidence sensitivity} (ESR) is the share of \tw{B} twins predicted contradicted, the \emph{unrelated rate} the share of \tw{C} twins predicted unverified, and \emph{paraphrase} and \emph{cross-lingual consistency} the share of \tw{P} and of \tw{A}/\tw{M} twins that keep the original's verdict. Text baselines are a claim-only TF-IDF classifier, similarity features with LightGBM in the style of~\cite{papadopoulos2025similarity}, a zero-shot NLI rule and prompted 4-bit Qwen3 judges. Detectors are scored by accuracy, precision, recall and F1 for the AI class at threshold 0.5 and, as the headline for the unseen generator, AUROC. Post verdicts are scored by four-class accuracy and macro-F1, true-versus-not-true accuracy and, on post twins, the share with the expected label, all compared with two label-only baselines (the majority class, and always ``not true''); post-level leakage is the share of \tw{V} posts whose label differs from that of their original. Comparisons use paired bootstrap tests (1,000 resamples)~\cite{efron1993bootstrap} or exact McNemar tests. Three raters also judged 60 generated explanations (40 English by two raters, 20 Arabic by one) for correctness, support by the cited snippet and readability.
 
 %% =====================================================================
@@ -419,6 +442,20 @@ A wrong ``false'' can harm a person and a confident wrong ``true'' can spread a 
 
 One-change twins turn the question ``does the verdict follow the evidence?'' into a measurement for each claim, image and post. On MultiFC, the most accurate systems are those that read the evidence least (RQ1). A twin loss makes a small verdict head follow the evidence, recognising unrelated evidence every time and swapped evidence nine times in ten for about one macro-F1 point, and twins help a fine-tuned LLM in the same way (RQ2). Arabic twins keep the English verdict three times out of four, with translation as the main limit (RQ3). Image detectors generalise poorly to new generators, and letting their score into a verdict makes verdicts depend on how a photo was encoded (RQ4). A post verdict that keeps this score out of the decision is unaffected by image twins by design, but as a whole it does not beat label-only baselines: its photo checks helped only when the photo library contained the test photos, and its weakest links are the claim check on captions and Arabic posts and noisy photo context (RQ5). Future work should replace the closed photo library by reverse image search, fit the decision rules on validation data, train the claim check on image--caption claims and Arabic data, validate entity swaps, and train detectors on several generator families at higher resolution.
 
+%% =====================================================================
+\section{Individual contributions and learning}\label{sec:contrib}
+%% =====================================================================
+
+\textbf{Himasri Allu (study lead, architecture and integration).} \textit{Role and contribution:} conceived the study, the twin method and the research questions; designed the overall architecture; built the verdict head, the twin loss and calibration; integrated the claim-checking pipeline; designed, built and evaluated the whole-post verdict, including the oracle-free re-evaluation; and coordinated the work and the code base. \textit{Learning:} a model can be accurate for the wrong reason, so the evaluation has to test the reason directly; integrating many components depends on a shared data format and tests at every hand-off; and re-checking our own best result without the oracle changed the conclusion of RQ5.
+
+\textbf{Rathi Devadhas (English data and claim-checking components).} \textit{Role and contribution:} built the English data loading and cleaning, the reranker, the English twins, the NLI experiments, the cited explanations, the retrieval index and the demonstration system. \textit{Learning:} snippets leaked from fact-checking sites inflate scores and had to be removed before any modelling; labels copied from the claim's verdict taught the NLI model a shortcut that only a hand-labelled gold set exposed; and fine-tuning the reranker had the largest single effect on the verdict.
+
+\textbf{Youssef Hajri (Arabic and claim extraction).} \textit{Role and contribution:} prepared the Arabic data (X-FACT and M4FC), built claim extraction, labelled the Arabic gold pairs, generated the Arabic and mixed twins and ran the Arabic experiments and error analysis. \textit{Learning:} translation quality sets an upper bound on cross-lingual consistency; features that work only in English quietly hurt Arabic; and a small, skewed test set can make every system look equally poor.
+
+\textbf{Feba Ann Joshy (image experiments and baselines).} \textit{Role and contribution:} built the baselines, prepared GenImage and VERITE, generated the image twins, trained and evaluated the AI-image detectors, and ran the robustness, Grad-CAM, ONNX and authenticity-leakage experiments. \textit{Learning:} file formats can give the class away before a network sees any pixels; a frozen layer can still change through its batch-normalisation statistics; and a detector that is near-perfect on a known generator can miss most images from a new one.
+
+All four authors checked twins by hand and rated explanations.
+
 \backmatter
 
 \bmhead{Acknowledgements}
@@ -434,7 +471,7 @@ We thank the authors of MultiFC, AVeriTeC, X-FACT, M4FC, GenImage, VERITE and RE
 \item \textbf{Data availability} All datasets are public: MultiFC (authors' release), AVeriTeC (\url{https://huggingface.co/datasets/pminervini/averitec}), X-FACT (\url{https://github.com/utahnlp/x-fact}), M4FC (\url{https://github.com/UKPLab/M4FC}), GenImage (\url{https://huggingface.co/datasets/nebula/GenImage-arrow}), VERITE (\url{https://github.com/stevejpapad/image-text-verification}) and RED-DOT evidence (\url{https://github.com/stevejpapad/relevant-evidence-detection}). Processed text data, twins, features and result files are in the code repository; VERITE and M4FC photos are not redistributed and are rebuilt by a script.
 \item \textbf{Materials availability} Not applicable.
 \item \textbf{Code availability} All code, processed data, twins and result files are available at \url{https://github.com/himaallu/Group-Project/tree/paper-release}; the fine-tuned reranker weights are linked from the repository. A demonstration video is available at \url{https://drive.google.com/file/d/1-2P0MlmOcnXdDG7HvuxAOsvrAM40AuMR/view?usp=sharing}.
-\item \textbf{Author contribution} \textbf{Himasri Allu} conceived the study, the twin method and the research questions, designed the overall architecture, built the verdict head with the twin loss and calibration, integrated the text pipeline, designed and built the combined post verdict and its evaluation, and coordinated the study and its code base. \textbf{Rathi Devadhas} built the English data cleaning, reranker, English twins, inference experiments, explanation module, retrieval index and demonstration. \textbf{Youssef Hajri} built the Arabic data, claim extraction, Arabic gold pairs, Arabic twins and Arabic experiments. \textbf{Feba Ann Joshy} built the baselines and the image experiments: GenImage and VERITE preparation, image twins, detector training, robustness, Grad-CAM, ONNX export and the leakage test. All authors checked twins, rated explanations and approved the manuscript.
+\item \textbf{Author contribution} Each author's role, contribution and learning are given in Section~\ref{sec:contrib}. All authors approved the manuscript.
 \end{itemize}
 
 \bibliography{references}
