@@ -1,0 +1,120 @@
+<!doctype html>
+<!-- Vision pipeline following the hand sketch: Data -> Pre-processing -> Image twins -> Models -> Decision -> Results.
+     Greyscale. Canvas 1800 px wide; smallest text 26 px. Boxes are placed absolutely; arrows come from measured positions.
+     Numbers: results/F10 (seeds_summary, leakage_cv, leakage_cv_mcnemar, bn_check), results/F5 (CLIP probe), results/F2 (twins). -->
+<html><head><meta charset="utf-8">
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body { width: 1800px; height: 1010px; background: #fff; font-family: Inter, "DejaVu Sans", sans-serif; color: #111; position: relative; }
+  .hd { position: absolute; top: 12px; font-size: 26px; font-weight: 800; text-align: center; padding-bottom: 8px; border-bottom: 3px solid #111; }
+  .hd span { display: inline-block; width: 32px; height: 32px; line-height: 32px; border-radius: 50%; background: #111; color: #fff; font-size: 21px; margin-right: 8px; vertical-align: 2px; }
+  .b { position: absolute; background: #fff; border: 2.5px solid #111; border-radius: 10px; padding: 11px 14px; z-index: 1; }
+  .b.data { background: #E6E6E6; border-color: #E6E6E6; }
+  .b.res { background: #F2F2F2; border-width: 3px; }
+  .t { font-size: 27px; font-weight: 800; line-height: 1.2; }
+  .x { font-size: 26px; line-height: 1.28; color: #222; margin-top: 3px; }
+  hr { border: 0; border-top: 2px solid #9E9E9E; margin: 12px 0; }
+  .r { display: grid; grid-template-columns: auto 1fr; column-gap: 12px; font-size: 26px; line-height: 1.32; margin-top: 4px; }
+  .r b { font-weight: 800; }
+  #arrows { position: absolute; left: 0; top: 0; z-index: 2; pointer-events: none; }
+</style></head>
+<body>
+<svg id="arrows"></svg>
+
+<!-- column headers -->
+<div class="hd" style="left:20px;   width:236px;"><span>1</span>Data</div>
+<div class="hd" style="left:296px;  width:264px;"><span>2</span>Pre-processing</div>
+<div class="hd" style="left:592px;  width:262px;"><span>3</span>Image twins</div>
+<div class="hd" style="left:900px;  width:276px;"><span>4</span>Models</div>
+<div class="hd" style="left:1222px; width:240px;"><span>5</span>Decision</div>
+<div class="hd" style="left:1502px; width:278px;"><span>6</span>Results</div>
+
+<!-- 1 Data -->
+<div class="b data" id="d" style="left:20px; top:250px; width:236px;">
+  <div class="t">GenImage</div>
+  <div class="x">13,000 images<br>train:<br>real + BigGAN<br>test:<br>real + SD v1.4</div>
+  <hr>
+  <div class="t">VERITE</div>
+  <div class="x">news photos with a true and a false caption</div>
+</div>
+
+<!-- 2 Pre-processing -->
+<div class="b" id="p" style="left:296px; top:290px; width:264px; padding:11px 10px;">
+  <div class="t">Pre-processing</div>
+  <div class="x"><b>GenImage</b><br>pixels only<br>crop 96 × 96<br>real-photo JPEG<br>greyscale matched<br>augmentation</div>
+  <hr>
+  <div class="x"><b>VERITE</b><br>split by photo<br>face review</div>
+</div>
+
+<!-- 3 Image twins -->
+<div class="b" id="sdxl" style="left:592px; top:205px; width:262px;">
+  <div class="t">SDXL img2img</div>
+  <div class="x">strength 0.25<br>guidance 5.0<br>kept if SigLIP 2<br>similarity ≥ 0.70<br>440 edited images</div>
+</div>
+<div class="b" id="vae" style="left:592px; top:690px; width:262px;">
+  <div class="t">VAE</div>
+  <div class="x">SD VAE<br>encode → decode<br>kept if SigLIP 2<br>similarity ≥ 0.92<br>218 VERITE photos</div>
+</div>
+
+<!-- 4 Models -->
+<div class="b" id="m1" style="left:900px; top:92px;  width:276px;"><div class="t">ResNet-50</div><div class="x">CNN, last 4 blocks fine&#8209;tuned</div></div>
+<div class="b" id="m2" style="left:900px; top:232px; width:276px;"><div class="t">ViT-B/16</div><div class="x">Transformer, last 4 blocks fine&#8209;tuned</div></div>
+<div class="b" id="m3" style="left:900px; top:372px; width:276px;"><div class="t">CLIP ViT-L/14</div><div class="x">frozen + logistic regression</div></div>
+<div class="b" id="sig" style="left:900px; top:715px; width:276px;"><div class="t">SigLIP 2 (frozen)</div><div class="x">Does the photo match the caption? Original and twin</div></div>
+
+<!-- 5 Decision -->
+<div class="b" id="ai"  style="left:1222px; top:250px; width:240px;"><div class="t">AI score</div><div class="x">P(AI&#8209;made)</div></div>
+<div class="b" id="fus" style="left:1222px; top:560px; width:240px;"><div class="t">Fused verdict</div><div class="x">match score<br>+ AI score</div></div>
+<div class="b" id="dec" style="left:1222px; top:845px; width:240px;"><div class="t">Decoupled verdict</div><div class="x">match score<br>only</div></div>
+
+<!-- 6 Results -->
+<div class="b res" id="r1" style="left:1502px; top:150px; width:278px;">
+  <div class="t">Detectors</div>
+  <div class="x">AUROC, unseen SD</div>
+  <div class="r"><b>ViT-B/16</b><span>0.761</span><b>CLIP</b><span>0.620</span><b>ResNet-50</b><span>0.598</span></div>
+  <div class="x">ResNet with BatchNorm fix: 0.714</div>
+</div>
+<div class="b res" id="r2" style="left:1502px; top:640px; width:278px;">
+  <div class="t">Leakage</div>
+  <div class="x">verdicts that flip on the twin</div>
+  <div class="r"><b>Fused</b><span>18.3%</span><b>Decoupled</b><span>13.3%</span></div>
+  <div class="x">p = 0.007</div>
+</div>
+
+<script>
+const svg = document.getElementById('arrows');
+svg.setAttribute('width', 1800); svg.setAttribute('height', 1010); svg.setAttribute('viewBox', '0 0 1800 1010');
+svg.innerHTML = '<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5.5" markerHeight="5.5" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#111"/></marker></defs>';
+const R = id => document.getElementById(id).getBoundingClientRect();
+const el = id => document.getElementById(id);
+function centre(id, y) { el(id).style.top = (y - el(id).offsetHeight / 2) + 'px'; }
+const yU = R('m2').top + R('m2').height / 2, yL = 790;
+['sdxl', 'ai', 'r1'].forEach(id => centre(id, yU));
+['vae', 'sig', 'r2'].forEach(id => centre(id, yL));
+centre('fus', yL - 150); centre('dec', yL + 140);
+centre('d', (yU + yL) / 2); centre('p', (yU + yL) / 2);
+const Hn = Math.max(...['vae', 'dec', 'd', 'p', 'r2'].map(id => R(id).bottom)) + 16;
+document.body.style.height = Hn + 'px';
+svg.setAttribute('height', Hn); svg.setAttribute('viewBox', `0 0 1800 ${Hn}`);
+function path(d) {
+  const p = document.createElementNS('http://www.w3.org/2000/svg', 'path');
+  p.setAttribute('d', d); p.setAttribute('fill', 'none'); p.setAttribute('stroke', '#111');
+  p.setAttribute('stroke-width', '3'); p.setAttribute('marker-end', 'url(#a)');
+  svg.appendChild(p);
+}
+// right-middle of a -> left-middle of b, elbow halfway across the gap
+function link(a, b) {
+  const A = R(a), B = R(b), y1 = A.top + A.height / 2, y2 = B.top + B.height / 2, xm = (A.right + B.left) / 2;
+  path(`M${A.right} ${y1}H${xm}V${y2}H${B.left - 3}`);
+}
+link('d', 'p');
+link('p', 'sdxl'); link('p', 'vae');
+['m1', 'm2', 'm3'].forEach(m => { link('sdxl', m); link(m, 'ai'); });
+link('vae', 'sig');
+link('sig', 'fus'); link('sig', 'dec');
+// AI score straight down into the fused verdict
+(() => { const A = R('ai'), B = R('fus'), x = A.left + A.width / 2; path(`M${x} ${A.bottom}V${B.top - 3}`); })();
+link('ai', 'r1');
+link('fus', 'r2'); link('dec', 'r2');
+</script>
+</body></html>
