@@ -52,5 +52,29 @@
     "contradicted": 759,
     "supported": 10
   },
-  "m4fc_not_true_base_rate": 0.7958387516254877
+  "m4fc_not_true_base_rate": 0.7958387516254877,
+  "trivial_baselines": {
+    "verite": {
+      "n": 146,
+      "gold_counts": {
+        "misleading": 54,
+        "true": 46,
+        "false": 46
+      },
+      "majority_label": "misleading",
+      "majority_accuracy": 0.3698630136986301,
+      "always_not_true_accuracy": 0.684931506849315
+    },
+    "m4fc": {
+      "n": 769,
+      "gold_counts": {
+        "misleading": 439,
+        "false": 173,
+        "true": 157
+      },
+      "majority_label": "misleading",
+      "majority_accuracy": 0.5708712613784135,
+      "always_not_true_accuracy": 0.7958387516254877
+    }
+  }
 }

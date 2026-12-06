@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from functools import lru_cache
 from pathlib import Path
 
@@ -70,6 +71,26 @@ def library() -> tuple[np.ndarray, list[str]]:
     if len(names) != len(emb):
         raise ValueError("VERITE embedding manifest and array lengths differ")
     return emb, names
+
+
+def excluded_photos() -> set[str]:
+    """Photos left out of the search library (env TWINCHECK_LIBRARY_EXCLUDE, e.g. "test").
+
+    By default the library holds all 664 VERITE photos, so a test photo finds
+    itself: an oracle lookup. Excluding the test split simulates a realistic
+    library that has never seen the photos being checked.
+    """
+    splits = [x.strip() for x in os.environ.get("TWINCHECK_LIBRARY_EXCLUDE", "").split(",") if x.strip()]
+    return {p["image_file"] for split in splits for p in verite_posts(split)}
+
+
+@lru_cache(maxsize=1)
+def search_library() -> tuple[np.ndarray, list[str]]:
+    """The library that photo lookup searches: all VERITE photos minus excluded_photos()."""
+    emb, names = library()
+    drop = excluded_photos()
+    keep = [i for i, n in enumerate(names) if n not in drop]
+    return emb[keep], [names[i] for i in keep]
 
 
 @lru_cache(maxsize=1)
@@ -112,7 +133,7 @@ def embed_images(paths: list[str], batch: int = 16) -> np.ndarray:
 
 def find_context(query: np.ndarray, min_sim: float = MATCH_SIM) -> dict | None:
     """Nearest library photo and its web context, or None if nothing is close enough."""
-    emb, names = library()
+    emb, names = search_library()
     sims = emb @ _normalise(np.asarray(query, dtype=np.float32))
     best = int(sims.argmax())
     if float(sims[best]) < min_sim:

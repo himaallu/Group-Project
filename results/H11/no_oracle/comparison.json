@@ -1,0 +1,49 @@
+{
+  "vs_oracle_run": {
+    "reference": "results/H11/preds.jsonl",
+    "n": 146,
+    "accuracy": 0.2465753424657534,
+    "accuracy_reference": 0.2876712328767123,
+    "macro_f1": 0.12962037962037962,
+    "macro_f1_reference": 0.17584415584415586,
+    "fixed": 0,
+    "broken": 6,
+    "mcnemar_exact_p": 0.03125
+  },
+  "vs_no_photo_run": {
+    "reference": "results/H11/run_without_photos/preds.jsonl",
+    "n": 146,
+    "accuracy": 0.2465753424657534,
+    "accuracy_reference": 0.2465753424657534,
+    "macro_f1": 0.12962037962037962,
+    "macro_f1_reference": 0.13107287449392713,
+    "fixed": 0,
+    "broken": 0,
+    "mcnemar_exact_p": 1.0
+  },
+  "trivial_baselines": {
+    "verite": {
+      "n": 146,
+      "gold_counts": {
+        "misleading": 54,
+        "true": 46,
+        "false": 46
+      },
+      "majority_label": "misleading",
+      "majority_accuracy": 0.3698630136986301,
+      "always_not_true_accuracy": 0.684931506849315
+    },
+    "m4fc": {
+      "n": 769,
+      "gold_counts": {
+        "misleading": 439,
+        "false": 173,
+        "true": 157
+      },
+      "majority_label": "misleading",
+      "majority_accuracy": 0.5708712613784135,
+      "always_not_true_accuracy": 0.7958387516254877
+    }
+  },
+  "posts_with_library_match": 40
+}

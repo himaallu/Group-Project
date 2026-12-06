@@ -38,6 +38,7 @@ How to run
     python -m src.multimodal.evaluate --stage verdict
     python -m src.multimodal.evaluate --stage metrics
     python -m src.multimodal.evaluate --stage analysis   # paired vs no-photo run, diagnostics
+    TWINCHECK_LIBRARY_EXCLUDE=test python -m src.multimodal.evaluate --stage recontext   # no oracle lookup
 """
 
 from __future__ import annotations
@@ -257,15 +258,15 @@ def ai_metrics(df: pd.DataFrame) -> dict:
     return out
 
 
-def stage_metrics(preds: Path) -> dict:
+def stage_metrics(preds: Path, out_dir: Path = OUT_DIR) -> dict:
     df = pd.DataFrame(load_jsonl(preds))
     df["twin_type"] = df["twin_type"].where(df["twin_type"].notna(), None)
     result = {**original_metrics(df, "verite"), **original_metrics(df, "m4fc"),
               **twin_metrics(df), **ai_metrics(df)}
-    OUT_DIR.mkdir(parents=True, exist_ok=True)
-    (OUT_DIR / "metrics.json").write_text(json.dumps(result, indent=2, default=str))
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "metrics.json").write_text(json.dumps(result, indent=2, default=str))
     flat = {k: v for k, v in result.items() if not isinstance(v, dict)}
-    pd.DataFrame([{"metric": k, "value": v} for k, v in flat.items()]).to_csv(OUT_DIR / "metrics.csv", index=False)
+    pd.DataFrame([{"metric": k, "value": v} for k, v in flat.items()]).to_csv(out_dir / "metrics.csv", index=False)
     return result
 
 
@@ -276,6 +277,73 @@ def exact_mcnemar_p(fixed: int, broken: int) -> float:
     if n == 0:
         return 1.0
     return float(min(1.0, 2 * sum(comb(n, i) for i in range(k + 1)) / 2 ** n))
+
+
+def paired(preds: Path, reference: Path) -> dict:
+    """Paired comparison of two runs on the VERITE test originals (accuracy, macro-F1, exact McNemar)."""
+    df = pd.DataFrame(load_jsonl(preds))
+    ref = {r["id"]: r for r in load_jsonl(reference)}
+    orig = df[(df["source"] == "verite") & df["twin_type"].isna()]
+    a_ok = (orig["pred"] == orig["gold"]).to_numpy()
+    b_ok = np.array([ref[i]["pred"] == g for i, g in zip(orig["id"], orig["gold"])])
+    fixed, broken = int((a_ok & ~b_ok).sum()), int((~a_ok & b_ok).sum())
+    return {"reference": str(reference), "n": int(len(orig)),
+            "accuracy": share(a_ok), "accuracy_reference": share(b_ok),
+            "macro_f1": final_macro_f1(orig["gold"], orig["pred"]),
+            "macro_f1_reference": final_macro_f1(orig["gold"], [ref[i]["pred"] for i in orig["id"]]),
+            "fixed": fixed, "broken": broken, "mcnemar_exact_p": exact_mcnemar_p(fixed, broken)}
+
+
+def trivial_baselines(preds: Path) -> dict:
+    """Accuracy of label-only rules on the same posts (no model): majority class, always "not true"."""
+    df = pd.DataFrame(load_jsonl(preds))
+    out = {}
+    for source in ("verite", "m4fc"):
+        orig = df[(df["source"] == source) & df["twin_type"].isna()]
+        if orig.empty:
+            continue
+        counts = orig["gold"].value_counts()
+        out[source] = {"n": int(len(orig)), "gold_counts": counts.to_dict(),
+                       "majority_label": counts.idxmax(),
+                       "majority_accuracy": float(counts.max() / len(orig)),
+                       "always_not_true_accuracy": float((orig["gold"] != "true").mean())}
+    return out
+
+
+def stage_recontext(preds: Path, out_dir: Path) -> None:
+    """Redo only the photo-context step and the rules, reusing each post's claim label.
+
+    Used with TWINCHECK_LIBRARY_EXCLUDE=test (no oracle photo lookup). The claim
+    check (incl. text read from the photo) does not depend on the photo library,
+    so its labels are reused; the final confidence is not recomputed (set to null).
+    """
+    from src.multimodal.decide import decide
+    from src.multimodal.photo_context import cached_embedding, check_context, find_context, search_library
+
+    posts = {p["id"]: p for p in all_posts()}
+    print(f"search library: {len(search_library()[1])} photos")
+    rows = []
+    for r in load_jsonl(preds):
+        p = posts[r["id"]]
+        if p["source"] == "verite":
+            emb = cached_embedding(p["photo"]["file"], p["photo"]["twin"])
+            found = find_context(emb) if emb is not None else None
+            ctx = check_context(p["text"], found["snippets"] if found else None)
+            final = decide([r["claim_label"]], [1.0], ctx)
+            r = {**r, "pred": final["label"], "context_status": final["context_status"],
+                 "confidence": None, "library_match": found["library_file"] if found else None}
+        rows.append(r)
+    out_dir.mkdir(parents=True, exist_ok=True)
+    with (out_dir / "preds.jsonl").open("w", encoding="utf-8") as f:
+        for r in rows:
+            f.write(json.dumps(r, ensure_ascii=False) + "\n")
+    stage_metrics(out_dir / "preds.jsonl", out_dir)
+    result = {"vs_oracle_run": paired(out_dir / "preds.jsonl", OUT_DIR / "preds.jsonl"),
+              "vs_no_photo_run": paired(out_dir / "preds.jsonl", OUT_DIR / "run_without_photos" / "preds.jsonl"),
+              "trivial_baselines": trivial_baselines(out_dir / "preds.jsonl"),
+              "posts_with_library_match": int(sum(r.get("library_match") is not None for r in rows))}
+    (out_dir / "comparison.json").write_text(json.dumps(result, indent=2, default=str))
+    print(json.dumps(result, indent=2, default=str))
 
 
 def stage_analysis(preds: Path, reference: Path) -> dict:
@@ -344,6 +412,7 @@ def stage_analysis(preds: Path, reference: Path) -> dict:
     m4 = df[df["source"] == "m4fc"]
     out["m4fc_claim_labels"] = m4["claim_label"].value_counts().to_dict()
     out["m4fc_not_true_base_rate"] = share(m4["gold"] != "true")
+    out["trivial_baselines"] = trivial_baselines(preds)
 
     OUT_DIR.mkdir(parents=True, exist_ok=True)
     (OUT_DIR / "analysis.json").write_text(json.dumps(out, indent=2, default=str))
@@ -352,12 +421,16 @@ def stage_analysis(preds: Path, reference: Path) -> dict:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    ap.add_argument("--stage", choices=["ocr", "ai", "verdict", "metrics", "analysis"], required=True)
+    ap.add_argument("--stage", choices=["ocr", "ai", "verdict", "metrics", "analysis", "recontext"], required=True)
+    ap.add_argument("--out-dir", default=str(OUT_DIR / "no_oracle"), help="output folder for --stage recontext")
     ap.add_argument("--limit", type=int, default=None, help="first N posts only (sample run)")
     ap.add_argument("--preds", default=str(OUT_DIR / "preds.jsonl"))
     ap.add_argument("--force", action="store_true", help="skip the input checks")
     args = ap.parse_args()
     posts = all_posts(args.limit)
+    if args.stage == "recontext":
+        stage_recontext(Path(args.preds), Path(args.out_dir))
+        return
     if args.stage == "analysis":
         print(json.dumps(stage_analysis(Path(args.preds), OUT_DIR / "run_without_photos" / "preds.jsonl"),
                          indent=2, default=str))
